@@ -10,7 +10,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 
 use crate::math::gaussian_blur_3d_u8_zring;
-use crate::topology::{count_cc_26, is_simple_point_26_6, neighborhood_mask_26};
+use crate::topology::{count_cc_26, is_simple_point_26_6, neighborhood_mask_26, t6_bg_components};
 use crate::zarr::{create_ome_zarr_v2_ex, write_raw_chunk, Result as ZarrResult, ZarrReader};
 
 #[derive(Debug, Clone)]
@@ -234,9 +234,13 @@ pub fn cut_bridges_3d_inplace(
                         pers_ok = pers >= 24;
                     }
                     if pers_ok {
-                        mask[i] = 0;
-                        if in_zy && x >= interior.2[0] && x < interior.2[1] {
-                            cut_interior += 1;
+                        // Gate E: Dual-Component False-Hole Veto (T_6(BG) <= 1 prevents punching a through-hole)
+                        let nb_mask = neighborhood_mask_26(mask, z, y, x, ny, nx);
+                        if t6_bg_components(nb_mask) <= 1 {
+                            mask[i] = 0;
+                            if in_zy && x >= interior.2[0] && x < interior.2[1] {
+                                cut_interior += 1;
+                            }
                         }
                     }
                 }

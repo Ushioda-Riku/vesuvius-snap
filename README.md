@@ -73,13 +73,13 @@ Parameters were tuned on `w025_cal_384` (`origin=(3456, 3456, 1920)`) and evalua
 | `cal_384` + `--cut-bridges` | 0.3588 → 0.4506 | +4 (`83 → 87`) | +907 | 18,558 | 245.4 MB |
 | `eval_384` No topo guard (`--no-topo`) | 0.3735 → 0.4849 | +1,063 | +25,094 | 0 | 229.3 MB |
 | `eval_384` `(26,6)`-simple-point | 0.3735 → 0.4752 | 0 (`94 → 94`) | 0 (`523 → 523`) | 0 | 227.1 MB |
-| `eval_384` + `--cut-bridges` | 0.3735 → 0.4755 | +16 (`94 → 110`) | +915 | 30,007 | 248.1 MB |
+| `eval_384` + `--cut-bridges` | 0.3735 → 0.4755 | +15 (`94 → 109`) | +914 | 29,665 | 248.1 MB |
 
 ## Implementation Notes
 
 - **Horizon locking (`src/horizon.rs`, `src/snap_tifxyz.rs`)**: 3×3 tangential multi-trace semblance, alternating 2D row/column Viterbi horizon locking, segment-safe raw-CT air-gap clamping (0.125 vx steps), 2D `(u,v)` fiber structure-tensor anisotropic biharmonic smoothing, and safeguarded cubic B-spline Newton-Raphson peak refinement.
 - **Topology-preserving label snapping (`src/topology.rs`, `src/snap_zarr.rs`)**: Bertrand–Malandain (1994) $(26,6)$-simple-point checks via bit-parallel masks and a 128-byte Lee–Kashyap–Chu Euler LUT, executed in frozen-candidate 8-color sublattice passes with exact halo padding (`ceil(3σ) + 4N + 2`) so tiled output matches full-volume execution bit-for-bit.
-- **Bridge cutting (`--cut-bridges`)**: Local 5×5×5 0D superlevel-set persistence + CT Hessian sheetness to sever thin inter-wrap bridges in low-CT gaps.
+- **Bridge cutting (`--cut-bridges`)**: Local 5×5×5 0D superlevel-set persistence, CT Hessian sheetness, and $T_6(\text{BG}) \le 1$ dual-component false-hole veto to sever thin inter-wrap bridges in low-CT gaps.
 - **OME-Zarr I/O (`src/zarr.rs`, `src/math.rs`)**: Pure-Rust OME-Zarr v2/v3 Blosc (Zstd/LZ4) reader, sliding Z-ring separable 3D Gaussian, and Blosc1-LZ4 writer (`--compress lz4`).
 
 ## Build & Test
@@ -87,6 +87,7 @@ Parameters were tuned on `w025_cal_384` (`origin=(3456, 3456, 1920)`) and evalua
 ```bash
 cargo build --release
 cargo test --lib
+# 12 unit tests covering Euler LUT, bit-identical chunking, bridge cutting, horizon DP, Zarr v3, and VC3D tifxyz metadata
 ```
 
 ## License

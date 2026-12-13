@@ -97,25 +97,45 @@ impl TifxyzSurface {
     pub fn save(&self, dir: impl AsRef<Path>) -> Result<()> {
         let dir = dir.as_ref();
         fs::create_dir_all(dir)?;
-        write_f32_tiff(dir.join("x.tif"), &self.x, self.width, self.height)?;
-        write_f32_tiff(dir.join("y.tif"), &self.y, self.width, self.height)?;
-        write_f32_tiff(dir.join("z.tif"), &self.z, self.width, self.height)?;
-
-        let mut mask_u8 = vec![0u8; self.width * self.height];
+        let n = self.width * self.height;
+        let mut x_out = vec![-1.0f32; n];
+        let mut y_out = vec![-1.0f32; n];
+        let mut z_out = vec![-1.0f32; n];
+        let mut mask_u8 = vec![0u8; n];
         for r in 0..self.height {
             for c in 0..self.width {
+                let i = self.idx(r, c);
                 if self.is_valid(r, c) {
-                    mask_u8[self.idx(r, c)] = 255;
+                    x_out[i] = self.x[i];
+                    y_out[i] = self.y[i];
+                    z_out[i] = self.z[i];
+                    mask_u8[i] = 255;
                 }
             }
         }
+        write_f32_tiff(dir.join("x.tif"), &x_out, self.width, self.height)?;
+        write_f32_tiff(dir.join("y.tif"), &y_out, self.width, self.height)?;
+        write_f32_tiff(dir.join("z.tif"), &z_out, self.width, self.height)?;
         write_u8_tiff(dir.join("mask.tif"), &mask_u8, self.width, self.height)?;
 
         let mut meta = self.meta.clone();
         if let Some((min_p, max_p)) = self.compute_bbox() {
             meta.bbox = Some([min_p, max_p]);
         }
-        fs::write(dir.join("meta.json"), serde_json::to_vec_pretty(&meta)?)?;
+        if meta.uuid.as_deref().is_none_or(|s| s.is_empty()) {
+            meta.uuid = Some(generate_uuid_v4(self.width, self.height));
+        }
+        let area_vx2 = self.compute_area_vx2();
+        meta.area_vx2 = Some(area_vx2);
+        meta.extra
+            .entry("area".to_string())
+            .or_insert_with(|| serde_json::json!(area_vx2));
+
+        let tmp_meta = dir.join("meta.json.tmp");
+        let mut bytes = serde_json::to_vec_pretty(&meta)?;
+        bytes.push(b'\n');
+        fs::write(&tmp_meta, bytes)?;
+        fs::rename(&tmp_meta, dir.join("meta.json"))?;
         Ok(())
     }
 
@@ -143,6 +163,29 @@ impl TifxyzSurface {
     pub fn pos(&self, r: usize, c: usize) -> [f64; 3] {
         let i = self.idx(r, c);
         [self.x[i] as f64, self.y[i] as f64, self.z[i] as f64]
+    }
+
+    pub fn compute_area_vx2(&self) -> f64 {
+        let mut area = 0.0f64;
+        for r in 0..self.height.saturating_sub(1) {
+            for c in 0..self.width.saturating_sub(1) {
+                if self.is_valid(r, c)
+                    && self.is_valid(r, c + 1)
+                    && self.is_valid(r + 1, c)
+                    && self.is_valid(r + 1, c + 1)
+                {
+                    let p00 = self.pos(r, c);
+                    let p01 = self.pos(r, c + 1);
+                    let p10 = self.pos(r + 1, c);
+                    let p11 = self.pos(r + 1, c + 1);
+                    let d1 = sub3(p11, p00);
+                    let d2 = sub3(p10, p01);
+                    let cr = crate::math::cross3(d1, d2);
+                    area += 0.5 * crate::math::dot3(cr, cr).sqrt();
+                }
+            }
+        }
+        area
     }
 
     pub fn compute_bbox(&self) -> Option<([f64; 3], [f64; 3])> {
@@ -232,9 +275,70 @@ fn write_f32_tiff(path: impl AsRef<Path>, data: &[f32], width: usize, height: us
     Ok(())
 }
 
+fn generate_uuid_v4(w: usize, h: usize) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut s1 = (nanos as u64) ^ ((w as u64) << 32) ^ (h as u64) ^ 0x9E37_79B9_7F4A_7C15;
+    s1 ^= s1 >> 30;
+    s1 = s1.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    s1 ^= s1 >> 27;
+    s1 = s1.wrapping_mul(0x94D0_49BB_1331_11EB);
+    s1 ^= s1 >> 31;
+    let mut s2 = ((nanos >> 64) as u64) ^ s1.rotate_left(17) ^ 0xA076_1D64_78BD_642F;
+    s2 ^= s2 >> 30;
+    s2 = s2.wrapping_mul(0xE703_7ED1_A0B4_28DB);
+    s2 ^= s2 >> 27;
+    let b = ((s1 as u128) << 64) | (s2 as u128);
+    let time_low = (b >> 96) as u32;
+    let time_mid = (b >> 80) as u16;
+    let time_hi = (((b >> 64) as u16) & 0x0FFF) | 0x4000;
+    let clock_seq = (((b >> 48) as u16) & 0x3FFF) | 0x8000;
+    let node = (b as u64) & 0xFFFF_FFFF_FFFF;
+    format!("{time_low:08x}-{time_mid:04x}-{time_hi:04x}-{clock_seq:04x}-{node:012x}")
+}
+
 fn write_u8_tiff(path: impl AsRef<Path>, data: &[u8], width: usize, height: usize) -> Result<()> {
     let file = File::create(path)?;
     let mut encoder = TiffEncoder::new(file)?;
     encoder.write_image::<Gray8>(width as u32, height as u32, data)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_tifxyz_save_normalizes_invalid_sentinels_and_meta() {
+        let tmp = std::env::temp_dir().join("vesuvius_snap_test_tifxyz_vc3d");
+        let _ = fs::remove_dir_all(&tmp);
+        let surf = TifxyzSurface {
+            height: 2,
+            width: 2,
+            x: vec![10.0, 20.0, f32::NAN, 0.0],
+            y: vec![10.0, 10.0, 20.0, 0.0],
+            z: vec![5.0, 5.0, 5.0, 0.0],
+            meta: TifxyzMeta {
+                area_vx2: None,
+                bbox: None,
+                format: "tifxyz".to_string(),
+                scale: Some([0.05, 0.05]),
+                seg_type: Some("seg".to_string()),
+                uuid: None,
+                extra: serde_json::Map::new(),
+            },
+        };
+        surf.save(&tmp).unwrap();
+        let reloaded = TifxyzSurface::load(&tmp).unwrap();
+        assert_eq!(reloaded.x[2], -1.0);
+        assert_eq!(reloaded.y[2], -1.0);
+        assert_eq!(reloaded.z[2], -1.0);
+        assert_eq!(reloaded.x[3], -1.0);
+        assert!(reloaded.meta.uuid.as_deref().is_some_and(|u| u.len() == 36));
+        assert!(reloaded.meta.bbox.is_some());
+        assert!(reloaded.meta.area_vx2.is_some());
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
