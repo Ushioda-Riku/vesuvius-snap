@@ -9,7 +9,7 @@
 Prebuilt binaries for **Linux (`x86_64`)**, **macOS (`arm64`)**, and **Windows (`x86_64`)** are published on [GitHub Releases](../../releases), or install directly from source with Rust:
 
 ```bash
-cargo install --git https://github.com/<your-org>/vesuvius-snap.git
+cargo install --git https://github.com/Ushioda-Riku/vesuvius-snap.git
 ```
 
 Stream any public S3 or local `PHerc0139` OME-Zarr volume directly onto a `tifxyz` surface (or run Pure-CT mode with `--surf-zarr` omitted in just **76 MB RAM**):
